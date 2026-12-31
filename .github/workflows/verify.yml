@@ -24,7 +24,7 @@ jobs:
           run before 4200; run after 4201; run dev 4202; sleep 4; curl -s localhost:4201/assets/env.js | grep -i rbac
       - run: cd /tmp/pw && node live.mjs
       - if: always()
-        run: docker logs e2e-fineract 2>&1 | grep -E 'Exception|Caused by|at org.apache.fineract' | tail -60 | cut -c1-300
+        run: docker logs e2e-fineract 2>&1 | grep -E 'NullPointer|ClassCast|IllegalState|Servlet.service' -A6 | cut -c1-300 | head -80
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: shots, path: /tmp/pw/shots }
