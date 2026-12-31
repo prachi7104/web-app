@@ -1,0 +1,165 @@
+import { chromium } from 'playwright';
+import fs from 'fs';
+process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+const API = 'https://localhost:8443/fineract-provider/api/v1';
+const call = async (method, path, body) => {
+  const r = await fetch(API + path, { method, headers: { 'Fineract-Platform-TenantId': 'default', 'Content-Type': 'application/json', Authorization: 'Basic ' + Buffer.from('mifos:password').toString('base64') }, body: body && JSON.stringify(body) });
+  const text = await r.text(); let data; try { data = JSON.parse(text); } catch { data = text; }
+  return { status: r.status, data };
+};
+const ok = async (...a) => { const r = await call(...a); if (r.status >= 300) throw new Error(`${a[0]} ${a[1]} ${r.status} ${JSON.stringify(r.data).slice(0, 900)}`); return r.data; };
+const D = { locale: 'en', dateFormat: 'yyyy-MM-dd' }, start = '2026-01-05';
+const client = async (firstname, lastname) => (await ok('POST', '/clients', { officeId: 1, legalFormId: 1, firstname, lastname, active: true, activationDate: start, submittedOnDate: start, ...D })).clientId;
+const ids = { asha: await client('Asha', 'Rao'), bela: await client('Bela', 'Nair'), chitra: await client('Chitra', 'Das') };
+const group = async (name, clientMembers) => (await ok('POST', '/groups', { name, officeId: 1, active: true, activationDate: start, submittedOnDate: start, clientMembers, ...D })).groupId;
+const lotus = await group('Lotus farmers', Object.values(ids)), plain = await group('No meeting yet', [ids.asha]);
+await ok('POST', `/groups/${lotus}/calendars`, { title: 'Lotus meeting', typeId: 1, startDate: '2026-12-02', repeating: true, frequency: 2, interval: 1, repeatsOnDay: 3, ...D });
+const code = (await ok('GET', '/codes')).find((c) => c.name === 'LoanPurpose').id;
+for (const name of ['Seeds', 'Sewing machine']) await ok('POST', `/codes/${code}/codevalues`, { name, position: 1, isActive: true });
+const savingsProduct = (await ok('POST', '/savingsproducts', { name: 'Everyday savings', shortName: 'EVRY', currencyCode: 'USD', digitsAfterDecimal: 2, inMultiplesOf: 0, nominalAnnualInterestRate: 0, interestCompoundingPeriodType: 1, interestPostingPeriodType: 4, interestCalculationType: 1, interestCalculationDaysInYearType: 365, accountingRule: 1, locale: 'en' })).resourceId;
+const savings = (await ok('POST', '/savingsaccounts', { clientId: ids.bela, productId: savingsProduct, submittedOnDate: '2026-12-01', ...D })).savingsId;
+await ok('POST', `/savingsaccounts/${savings}?command=approve`, { approvedOnDate: '2026-12-01', ...D });
+await ok('POST', `/savingsaccounts/${savings}?command=activate`, { activatedOnDate: '2026-12-01', ...D });
+const product = async (name, shortName, extra = {}) => (await ok('POST', '/loanproducts', { name, shortName, currencyCode: 'USD', digitsAfterDecimal: 2, inMultiplesOf: 0, principal: 1000, minPrincipal: 100, maxPrincipal: 5000, numberOfRepayments: 12, minNumberOfRepayments: 4, maxNumberOfRepayments: 24, repaymentEvery: 1, repaymentFrequencyType: 1, interestRatePerPeriod: 2, interestRateFrequencyType: 2, amortizationType: 1, interestType: 0, interestCalculationPeriodType: 1, transactionProcessingStrategyCode: 'mifos-standard-strategy', loanScheduleType: 'CUMULATIVE', accountingRule: 1, daysInYearType: 1, daysInMonthType: 1, isInterestRecalculationEnabled: false, locale: 'en', ...extra })).resourceId;
+const weekly = await product('Weekly group loan', 'WGL');
+const cycle = await product('Growing loan', 'GROW', { useBorrowerCycle: true, principalVariationsForBorrowerCycle: [{ valueConditionType: 2, borrowerCycleNumber: 1, minValue: 100, maxValue: 5000, defaultValue: 1000 }, { valueConditionType: 3, borrowerCycleNumber: 1, minValue: 100, maxValue: 9000, defaultValue: 3000 }], interestRateVariationsForBorrowerCycle: [], numberOfRepaymentVariationsForBorrowerCycle: [] });
+// Asha already had one loan of the growing product.
+const first = (await ok('POST', '/loans', { clientId: ids.asha, productId: cycle, loanType: 'individual', principal: 1000, loanTermFrequency: 12, loanTermFrequencyType: 1, numberOfRepayments: 12, repaymentEvery: 1, repaymentFrequencyType: 1, interestRatePerPeriod: 2, amortizationType: 1, interestType: 0, interestCalculationPeriodType: 1, transactionProcessingStrategyCode: 'mifos-standard-strategy', submittedOnDate: '2026-12-01', expectedDisbursementDate: '2026-12-01', ...D })).loanId;
+await ok('POST', `/loans/${first}?command=approve`, { approvedOnDate: '2026-12-01', ...D });
+await ok('POST', `/loans/${first}?command=disburse`, { actualDisbursementDate: '2026-12-01', ...D });
+const loans = async () => (await ok('GET', '/loans?limit=200')).pageItems.filter((l) => l.group && l.id !== first);
+const show = (l) => ({ id: l.id, type: l.loanType?.code, client: l.clientName, group: l.group?.name, principal: l.principal ?? l.proposedPrincipal, repayments: l.numberOfRepayments, term: l.termFrequency, rate: l.interestRatePerPeriod, purpose: l.loanPurposeName, externalId: l.externalId, meeting: l.meeting?.title, status: l.status?.value });
+const detail = async (id) => ({ ...show(await ok('GET', `/loans/${id}`)), linked: (await ok('GET', `/loans/${id}?associations=linkedAccount,meeting`)).linkedAccount?.accountNo, due: (await ok('GET', `/loans/${id}?associations=repaymentSchedule`)).repaymentSchedule.periods.slice(1, 4).map((p) => p.dueDate.join('-')) });
+let failed = 0; const check = (name, pass, got) => { console.log(pass ? 'PASS' : 'FAIL', name, pass ? '' : JSON.stringify(got)); if (!pass) failed++; };
+
+fs.mkdirSync('shots', { recursive: true });
+const browser = await chromium.launch();
+async function open(base) {
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
+  page.setDefaultTimeout(20000);
+  page.on('pageerror', (e) => console.log('  pageerror', e.message.slice(0, 300)));
+  page.on('console', (m) => { if (m.type() === 'error') console.log('  console', m.text().slice(0, 300)); });
+  page.on('response', async (r) => { if (/batches|calculateLoanSchedule/.test(r.url())) { console.log('  request', r.status(), r.url().split('/v1')[1], r.request().postData()); console.log('  answer', (await r.text().catch(() => '')).slice(0, 700)); } });
+  await page.goto(base + '/#/login');
+  await page.locator('input[formcontrolname="username"]').fill('mifos');
+  await page.locator('input[formcontrolname="password"]').fill('password');
+  await page.getByRole('button', { name: 'Login' }).click();
+  await page.waitForURL((x) => !x.href.includes('login'), { timeout: 45000 });
+  await page.waitForTimeout(1500);
+  return page;
+}
+async function fromMenu(page, base, id, shot) {
+  await page.goto(`${base}/#/groups/${id}/general`); await page.waitForTimeout(2500);
+  await page.locator('mifosx-groups-view button[aria-haspopup="menu"]').first().click();
+  await page.getByRole('menuitem', { name: 'Applications' }).click();
+  await page.waitForTimeout(600);
+  if (shot) await page.screenshot({ path: `shots/${shot}` });
+  await page.getByRole('menuitem', { name: 'Bulk JLG Loan Application' }).click();
+  await page.waitForTimeout(2500);
+}
+const step = async (page, name) => { await page.locator('mat-step-header', { hasText: name }).click(); await page.waitForTimeout(900); };
+const pick = async (page, select, option) => { await select.click(); await page.locator('mat-option', { hasText: option }).first().click(); await page.waitForTimeout(400); };
+const full = (page, name) => page.screenshot({ path: `shots/${name}.png`, fullPage: true });
+const member = (page, id) => page.getByTestId(`jlg-member-${id}`);
+async function details(page, productName) {
+  await pick(page, page.locator('mat-select[formcontrolname="productId"]'), productName); await page.waitForTimeout(2000);
+  for (const control of ['submittedOnDate', 'expectedDisbursementDate']) {
+    await page.locator(`mat-form-field:has(input[formcontrolname="${control}"]) mat-datepicker-toggle button`).click();
+    await page.locator('.mat-calendar-body-today').click(); await page.waitForTimeout(500);
+  }
+}
+try {
+  const before = await open('http://localhost:4200');
+  await fromMenu(before, 'http://localhost:4200', lotus, 'before-menu.png');
+  await full(before, 'before-after-click');
+  check('before: the menu entry does nothing', before.url().endsWith(`/groups/${lotus}/general`), before.url());
+  await before.context().close();
+
+  const base = 'http://localhost:4201', page = await open(base);
+  await fromMenu(page, base, lotus);
+  check('after: the menu entry opens the application', page.url().endsWith('/loans-accounts/bulk-jlg-loans/create'), page.url());
+  check('no meeting note for a group with a meeting', (await page.getByTestId('no-meeting').count()) === 0);
+  await details(page, 'Weekly group loan');
+  await full(page, 'after-1-details');
+  const visible = (sel) => page.locator(sel).filter({ visible: true }).count();
+  check('details do not ask for one external id or savings account', (await visible('mifosx-loans-account-details-step [formcontrolname="externalId"], mifosx-loans-account-details-step [formcontrolname="linkAccountId"]')) === 0);
+  await step(page, 'TERMS');
+  await page.locator('mat-checkbox[formcontrolname="syncRepaymentsWithMeeting"] input').check();
+  await full(page, 'after-2-terms');
+  await step(page, 'Client Members');
+  const next = page.locator('mifosx-bulk-jlg-members button', { hasText: 'Next' });
+  check('Next waits for a member', await next.isDisabled());
+  await member(page, ids.asha).locator('mat-checkbox input').check(); await member(page, ids.bela).locator('mat-checkbox input').check();
+  const bela = member(page, ids.bela), asha = member(page, ids.asha);
+  check('members start with the terms', (await asha.locator('[formcontrolname="principal"]').inputValue()) === '1000', await asha.locator('[formcontrolname="principal"]').inputValue());
+  await pick(page, asha.locator('mat-select[formcontrolname="loanPurposeId"]'), 'Seeds');
+  await asha.locator('[formcontrolname="externalId"]').fill('jlg-asha');
+  await pick(page, bela.locator('mat-select[formcontrolname="loanPurposeId"]'), 'Sewing machine');
+  await bela.locator('[formcontrolname="principal"]').fill('6000'); await bela.locator('[formcontrolname="principal"]').blur(); await page.waitForTimeout(300);
+  check('a principal above the product maximum blocks Next', await next.isDisabled());
+  console.log('  message:', (await bela.locator('mat-error').allInnerTexts()).join('|')); await full(page, 'after-3-members-limit');
+  await bela.locator('[formcontrolname="principal"]').fill('800'); await bela.locator('[formcontrolname="numberOfRepayments"]').fill('8');
+  await bela.locator('[formcontrolname="externalId"]').fill('jlg-asha');
+  await bela.locator('mat-select[formcontrolname="linkAccountId"]').click(); const options = await page.locator('mat-option').allInnerTexts(); console.log('  savings of Bela', options);
+  await page.locator('mat-option', { hasText: 'Everyday savings' }).click(); await page.waitForTimeout(400);
+  await full(page, 'after-3-members');
+  await next.click(); await page.waitForTimeout(700);
+  await full(page, 'after-4-charges');
+  await step(page, 'REPAYMENT SCHEDULE');
+  await pick(page, page.locator('.member-select mat-select').filter({ visible: true }), 'Bela');
+  await page.getByRole('button', { name: 'Generate Repayment Schedule' }).click(); await page.waitForTimeout(3000);
+  await full(page, 'after-5-schedule');
+  await step(page, 'PREVIEW'); await page.waitForTimeout(800);
+  console.log('  table', (await page.getByTestId('jlg-loans').innerText()).replace(/\s+/g, ' '));
+  await full(page, 'after-6-preview');
+
+  const submit = page.locator('mifosx-loans-account-preview-step button', { hasText: 'Submit' });
+  await submit.click(); await page.waitForTimeout(3500);
+  await page.screenshot({ path: 'shots/after-7-refused.png' });
+  console.log('  alert:', (await page.locator('mat-snack-bar-container, simple-snack-bar, .cdk-overlay-container').allInnerTexts()).join('|'));
+  check('same external id twice: no member gets a loan', (await loans()).length === 0, (await loans()).map(show));
+  check('same external id twice: stays on the page', page.url().endsWith('/bulk-jlg-loans/create'), page.url());
+  await step(page, 'Client Members'); await bela.locator('[formcontrolname="externalId"]').fill('jlg-bela');
+  await step(page, 'PREVIEW'); await submit.click(); await page.waitForTimeout(5000);
+  check('after creating, opens the group', page.url().endsWith(`/groups/${lotus}/general`), page.url());
+  await full(page, 'after-8-group');
+  const made = await Promise.all((await loans()).map((l) => detail(l.id))); console.log('  loans', JSON.stringify(made, null, 1));
+  const a = made.find((l) => l.client === 'Asha Rao'), b = made.find((l) => l.client === 'Bela Nair');
+  check('two loans, none for the member not picked', made.length === 2);
+  check('both are JLG loans of the group', made.every((l) => /jlg/i.test(l.type) && l.group === 'Lotus farmers'));
+  check('Asha has the shared terms', a?.principal === 1000 && a.repayments === 12 && a.term === 12 && a.purpose === 'Seeds' && a.externalId === 'jlg-asha' && !a.linked, a);
+  check('Bela has their own terms', b?.principal === 800 && b.repayments === 8 && b.term === 8 && b.purpose === 'Sewing machine' && b.externalId === 'jlg-bela' && !!b.linked, b);
+  check('repayments fall on the meeting day', made.every((l) => l.due.every((d) => new Date(d.split('-').map((n) => n.padStart(2, '0')).join('-')).getUTCDay() === 3)), made.map((l) => l.due));
+  await page.goto(`${base}/#/clients/${ids.bela}/general`); await page.waitForTimeout(3000); await full(page, 'after-9-client');
+
+  await fromMenu(page, base, lotus); await details(page, 'Growing loan'); await step(page, 'Client Members');
+  for (const id of [ids.asha, ids.bela]) await member(page, id).locator('mat-checkbox input').check();
+  const cycles = [await asha.locator('[formcontrolname="principal"]').inputValue(), await bela.locator('[formcontrolname="principal"]').inputValue()];
+  check('second borrower cycle proposes its own principal', cycles[0] === '3000' && cycles[1] === '1000', cycles); await full(page, 'after-10-cycle');
+
+  // Only a development build reports values that change while Angular checks the page.
+  const devBase = 'http://localhost:4202', dev = await open(devBase), errors = [];
+  dev.on('console', (m) => { if (m.type() === 'error' && /NG0/.test(m.text())) errors.push(m.text().slice(0, 400)); });
+  await fromMenu(dev, devBase, lotus); await details(dev, 'Weekly group loan');
+  await step(dev, 'TERMS'); await dev.locator('mifosx-loans-account-terms-step input').first().fill('900');
+  await step(dev, 'Client Members'); await member(dev, ids.asha).locator('mat-checkbox input').check();
+  await member(dev, ids.asha).locator('[formcontrolname="principal"]').fill('700');
+  await step(dev, 'REPAYMENT SCHEDULE'); await dev.getByRole('button', { name: 'Generate Repayment Schedule' }).click(); await dev.waitForTimeout(2500);
+  await step(dev, 'PREVIEW'); await step(dev, 'DETAILS'); await pick(dev, dev.locator('mat-select[formcontrolname="productId"]'), 'Growing loan'); await dev.waitForTimeout(2000);
+  check('development build reports no Angular errors', errors.length === 0, errors); await dev.context().close();
+
+  const config = (await ok('GET', '/configurations')).globalConfiguration.find((c) => c.name === 'maker-checker');
+  await ok('PUT', `/configurations/${config.id}`, { enabled: true }); await ok('PUT', '/permissions', { permissions: { CREATE_LOAN: true } });
+  await step(page, 'PREVIEW'); await submit.click(); await page.waitForTimeout(4000);
+  await page.screenshot({ path: 'shots/after-11-maker-checker.png' });
+  console.log('  maker-checker url', page.url(), 'text', (await page.locator('.cdk-overlay-container').innerText()).slice(0, 300));
+  console.log('  loans now', (await loans()).length, 'waiting', JSON.stringify((await call('GET', '/makercheckers')).data).slice(0, 600));
+
+  await page.goto(`${base}/#/groups/${plain}/loans-accounts/bulk-jlg-loans/create`); await page.waitForTimeout(3000);
+  check('a group without a meeting gets a hint', (await page.getByTestId('no-meeting').count()) === 1); await full(page, 'after-12-no-meeting');
+} catch (e) {
+  failed++; console.log('ERROR', e.message);
+  let i = 0; for (const c of browser.contexts()) for (const p of c.pages()) { await p.screenshot({ path: `shots/error-${i++}.png`, fullPage: true }); console.log((await p.locator('body').innerText()).slice(0, 2500)); }
+}
+await browser.close();
+console.log(failed ? `${failed} FAILED` : 'ALL PASSED'); process.exit(failed ? 1 : 0);
