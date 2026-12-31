@@ -22,13 +22,17 @@ await ok('POST', `/savingsaccounts/${savings}?command=approve`, { approvedOnDate
 await ok('POST', `/savingsaccounts/${savings}?command=activate`, { activatedOnDate: '2026-12-01', ...D });
 const product = async (name, shortName, extra = {}) => (await ok('POST', '/loanproducts', { name, shortName, currencyCode: 'USD', digitsAfterDecimal: 2, inMultiplesOf: 0, principal: 1000, minPrincipal: 100, maxPrincipal: 5000, numberOfRepayments: 12, minNumberOfRepayments: 4, maxNumberOfRepayments: 24, repaymentEvery: 1, repaymentFrequencyType: 1, interestRatePerPeriod: 2, interestRateFrequencyType: 2, amortizationType: 1, interestType: 0, interestCalculationPeriodType: 1, transactionProcessingStrategyCode: 'mifos-standard-strategy', loanScheduleType: 'CUMULATIVE', accountingRule: 1, daysInYearType: 1, daysInMonthType: 1, isInterestRecalculationEnabled: false, locale: 'en', ...extra })).resourceId;
 const weekly = await product('Weekly group loan', 'WGL');
-const cycle = await product('Growing loan', 'GROW', { minInterestRatePerPeriod: 1, maxInterestRatePerPeriod: 5, useBorrowerCycle: true, principalVariationsForBorrowerCycle: [{ valueConditionType: 2, borrowerCycleNumber: 1, minValue: 100, maxValue: 5000, defaultValue: 1000 }, { valueConditionType: 3, borrowerCycleNumber: 1, minValue: 100, maxValue: 9000, defaultValue: 3000 }], interestRateVariationsForBorrowerCycle: [], numberOfRepaymentVariationsForBorrowerCycle: [] });
+const cycleTerms = { minInterestRatePerPeriod: 1, maxInterestRatePerPeriod: 5, useBorrowerCycle: true, principalVariationsForBorrowerCycle: [{ valueConditionType: 2, borrowerCycleNumber: 1, minValue: 100, maxValue: 5000, defaultValue: 1000 }, { valueConditionType: 3, borrowerCycleNumber: 1, minValue: 100, maxValue: 9000, defaultValue: 3000 }], interestRateVariationsForBorrowerCycle: [], numberOfRepaymentVariationsForBorrowerCycle: [] };
+const cycle = await product('Growing loan', 'GROW', { minInterestRatePerPeriod: 1, maxInterestRatePerPeriod: 5, includeInBorrowerCycle: true });
 // Asha already had one loan of the growing product.
 const setup = (productId) => ({ clientId: ids.asha, productId, loanType: 'individual', principal: 1000, loanTermFrequency: 12, loanTermFrequencyType: 1, numberOfRepayments: 12, repaymentEvery: 1, repaymentFrequencyType: 1, interestRatePerPeriod: 2, amortizationType: 1, interestType: 0, interestCalculationPeriodType: 1, transactionProcessingStrategyCode: 'mifos-standard-strategy', submittedOnDate: '2026-12-01', expectedDisbursementDate: '2026-12-01', charges: [], isEqualAmortization: false, ...D });
-for (const id of [weekly, cycle]) { const r = await call('POST', '/loans', setup(id)); console.log('setup loan on product', id, r.status, JSON.stringify(r.data).slice(0, 300)); if (id === weekly && r.data.loanId) await ok('DELETE', `/loans/${r.data.loanId}`); }
+for (const id of [cycle]) { const r = await call('POST', '/loans', setup(id)); console.log('setup loan on product', id, r.status, JSON.stringify(r.data).slice(0, 300)); if (id === weekly && r.data.loanId) await ok('DELETE', `/loans/${r.data.loanId}`); }
 const first = (await ok('GET', `/clients/${ids.asha}/accounts`)).loanAccounts?.[0]?.id;
 if (first) await ok('POST', `/loans/${first}?command=approve`, { approvedOnDate: '2026-12-01', ...D });
 if (first) await ok('POST', `/loans/${first}?command=disburse`, { actualDisbursementDate: '2026-12-01', ...D });
+// Fineract fails on the first loan of a client while a product uses the cycle, so it is switched on after that loan.
+await ok('PUT', `/loanproducts/${cycle}`, { ...cycleTerms, locale: 'en' });
+console.log('cycle terms', JSON.stringify((await ok('GET', `/loans/template?templateType=jlgbulk&groupId=${lotus}&productId=${cycle}`)).memberVariations));
 const loans = async () => (await ok('GET', '/loans?limit=200')).pageItems.filter((l) => l.group && l.id !== first);
 const show = (l) => ({ id: l.id, type: l.loanType?.code, client: l.clientName, group: l.group?.name, principal: l.principal ?? l.proposedPrincipal, repayments: l.numberOfRepayments, term: l.termFrequency, rate: l.interestRatePerPeriod, purpose: l.loanPurposeName, externalId: l.externalId, meeting: l.meeting?.title, status: l.status?.value });
 const detail = async (id) => ({ ...show(await ok('GET', `/loans/${id}`)), linked: (await ok('GET', `/loans/${id}?associations=linkedAccount,meeting`)).linkedAccount?.accountNo, due: (await ok('GET', `/loans/${id}?associations=repaymentSchedule`)).repaymentSchedule.periods.slice(1, 4).map((p) => p.dueDate.join('-')) });
@@ -144,7 +148,7 @@ try {
   const devBase = 'http://localhost:4202', dev = await open(devBase), errors = [];
   dev.on('console', (m) => { if (m.type() === 'error' && /NG0/.test(m.text())) errors.push(m.text().slice(0, 400)); });
   await fromMenu(dev, devBase, lotus); await details(dev, 'Weekly group loan');
-  await step(dev, 'TERMS'); await dev.locator('mifosx-loans-account-terms-step mifosx-input-amount input').first().fill('900'); await dev.locator('mifosx-loans-account-terms-step mifosx-input-amount input').first().blur(); await dev.waitForTimeout(500); await full(dev, 'dev-terms'); console.log('  dev terms', (await dev.locator('mifosx-loans-account-terms-step').innerText()).replace(/\s+/g, ' ').slice(0, 600), 'errors', await dev.locator('mat-error').allInnerTexts(), 'invalid', await dev.locator('mifosx-loans-account-terms-step .ng-invalid').evaluateAll((x) => x.map((e) => e.getAttribute('formcontrolname') || e.tagName)));
+  await step(dev, 'TERMS'); const amount = dev.locator('mifosx-loans-account-terms-step mifosx-input-amount input').first(); await amount.click(); await dev.keyboard.press('Control+A'); await dev.keyboard.type('900'); await dev.locator('mifosx-loans-account-terms-step mifosx-input-amount input').first().blur(); await dev.waitForTimeout(500); await full(dev, 'dev-terms'); console.log('  dev terms', (await dev.locator('mifosx-loans-account-terms-step').innerText()).replace(/\s+/g, ' ').slice(0, 600), 'errors', await dev.locator('mat-error').allInnerTexts(), 'invalid', await dev.locator('mifosx-loans-account-terms-step .ng-invalid').evaluateAll((x) => x.map((e) => e.getAttribute('formcontrolname') || e.tagName)));
   await step(dev, 'Client Members'); await member(dev, ids.asha).locator('mat-checkbox input').check(); console.log('  dev principal from Terms', await member(dev, ids.asha).locator('[formcontrolname="principal"]').inputValue());
   await member(dev, ids.asha).locator('[formcontrolname="principal"]').fill('700');
   await step(dev, 'REPAYMENT SCHEDULE'); await dev.getByRole('button', { name: 'Generate Repayment Schedule' }).click(); await dev.waitForTimeout(2500);
@@ -153,7 +157,9 @@ try {
 
   const config = (await ok('GET', '/configurations')).globalConfiguration.find((c) => c.name === 'maker-checker');
   await ok('PUT', `/configurations/${config.id}`, { enabled: true }); await ok('PUT', '/permissions', { permissions: { CREATE_LOAN: true } });
-  await step(page, 'PREVIEW'); await submit.click(); await page.waitForTimeout(4000);
+  // Bela has no earlier loan, on which Fineract itself fails, so only Asha applies.
+  await member(page, ids.bela).locator('mat-checkbox input').first().uncheck();
+  await step(page, 'PREVIEW'); await submit.click(); await page.waitForTimeout(1200);
   await page.screenshot({ path: 'shots/after-11-maker-checker.png' });
   console.log('  maker-checker url', page.url(), 'text', (await page.locator('.cdk-overlay-container').innerText()).slice(0, 300));
   console.log('  loans now', (await loans()).length, 'waiting', JSON.stringify((await call('GET', '/makercheckers')).data).slice(0, 600));
