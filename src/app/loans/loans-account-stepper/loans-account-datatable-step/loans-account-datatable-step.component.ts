@@ -6,7 +6,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/.
  */
 
-import { ChangeDetectionStrategy, Component, Input, OnInit, inject } from '@angular/core';
+import { ChangeDetectionStrategy, ChangeDetectorRef, Component, Input, OnInit, inject } from '@angular/core';
 import {
   UntypedFormBuilder,
   UntypedFormControl,
@@ -39,6 +39,7 @@ import { CdkTextareaAutosize } from '@angular/cdk/text-field';
 export class LoansAccountDatatableStepComponent implements OnInit {
   private formBuilder = inject(UntypedFormBuilder);
   private datatableService = inject(Datatables);
+  private cdr = inject(ChangeDetectorRef);
 
   /** Input Fields Data */
   @Input() datatableData: any;
@@ -62,6 +63,9 @@ export class LoansAccountDatatableStepComponent implements OnInit {
       if (!input.isColumnNullable) {
         if (this.isNumeric(input.columnDisplayType)) {
           inputItems[input.controlName] = new UntypedFormControl(0, [Validators.required]);
+        } else if (this.isBoolean(input.columnDisplayType)) {
+          // An unticked checkbox means "No". Without a value it would count as not filled in.
+          inputItems[input.controlName] = new UntypedFormControl(false, [Validators.required]);
         } else if (this.isJson(input)) {
           inputItems[input.controlName] = new UntypedFormControl('', [
             Validators.required,
@@ -77,6 +81,12 @@ export class LoansAccountDatatableStepComponent implements OnInit {
       }
     });
     this.datatableForm = this.formBuilder.group(inputItems);
+  }
+
+  /** Shows the errors of every field, also of those the user has not visited. */
+  showErrors(): void {
+    this.datatableForm.markAllAsTouched();
+    this.cdr.markForCheck();
   }
 
   getInputName(datatableInput: any): string {

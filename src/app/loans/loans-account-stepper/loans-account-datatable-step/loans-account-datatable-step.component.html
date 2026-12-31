@@ -55,6 +55,9 @@
                 <mat-datepicker #datePicker></mat-datepicker>
               </span>
             }
+            @if (datatableForm.controls[datatableInput.controlName].hasError('required')) {
+              <mat-error>{{ 'errors.validation.required' | translate }}</mat-error>
+            }
           </mat-form-field>
         }
         @if (isBoolean(datatableInput.columnDisplayType)) {
