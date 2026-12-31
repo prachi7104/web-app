@@ -29,14 +29,14 @@ const users = { workingCapital: await user('wcuser', wc), termLoan: await user('
 const client = (await ok('POST', '/clients', { officeId: 1, legalFormId: 1, firstname: 'Asha', lastname: 'Trader', active: true, activationDate: '2026-01-05', submittedOnDate: '2026-01-05', ...D })).clientId;
 const rules = ['DUE_PENALTY', 'DUE_FEE', 'DUE_PRINCIPAL', 'IN_ADVANCE_PENALTY', 'IN_ADVANCE_FEE', 'IN_ADVANCE_PRINCIPAL'];
 const product = (await ok('POST', '/working-capital-loan-products', { name: 'Shop advance', shortName: 'SHOP', currencyCode: 'USD', digitsAfterDecimal: 2, inMultiplesOf: 1, amortizationType: 'EIR', npvDayCount: 360, principal: 10000, periodPaymentRate: 18, repaymentEvery: 1, repaymentFrequencyType: 'DAYS', accountingRule: 'NONE', paymentAllocation: [{ transactionType: 'DEFAULT', paymentAllocationOrder: rules.map((r, i) => ({ paymentAllocationRule: r, order: i + 1 })) }], ...D })).resourceId;
-const loan = async () => (await ok('POST', '/working-capital-loans', { clientId: client, productId: product, principalAmount: 5000, periodPaymentRate: 18, totalPaymentVolume: 5000, submittedOnDate: today, expectedDisbursementDate: today, ...D })).resourceId;
+const loan = async (day = today) => (await ok('POST', '/working-capital-loans', { clientId: client, productId: product, principalAmount: 5000, periodPaymentRate: 18, totalPaymentVolume: 5000, submittedOnDate: day, expectedDisbursementDate: day, ...D })).resourceId;
 const act = (id, c, b) => ok('POST', `/working-capital-loans/${id}?command=${c}`, { ...b, ...D });
 const approve = (id) => act(id, 'approve', { approvedOnDate: today, approvedLoanAmount: 5000, expectedDisbursementDate: today });
 const pending = await loan();
 const approved = await loan(); await approve(approved);
 const active = await loan(); await approve(active); await act(active, 'disburse', { actualDisbursementDate: today, transactionAmount: 5000 });
 await ok('POST', `/working-capital-loans/${active}/transactions?command=repayment`, { transactionDate: today, transactionAmount: 100, ...D });
-const uiLoan = await loan();
+const now = new Date().toISOString().slice(0, 10); const uiLoan = await loan(now);
 const refused = await call(users.termLoan.auth, 'POST', `/working-capital-loans/${pending}?command=approve`, { approvedOnDate: today, approvedLoanAmount: 5000, expectedDisbursementDate: today, ...D });
 console.log('Fineract, term loan user approves a working capital loan:', refused.status);
 
@@ -97,10 +97,11 @@ console.log(JSON.stringify(result, null, 1)); fs.writeFileSync('shots/result.jso
 // The whole path with only the working capital permissions, through the new build.
 const page = await login(apps.after, users.workingCapital); const state = async () => (await ok('GET', `/working-capital-loans/${uiLoan}`)).status?.value;
 console.log('start:', await state());
+page.on('request', (q) => { if (q.method() === 'POST' && q.url().includes('command=')) console.log('  POST', q.url().split('/v1')[1]); });
 for (const a of ['Approve', 'Undo Approval', 'Approve', 'Disburse', 'Undo Disbursal']) {
   console.log(a, '|', await submit(page, apps.after, uiLoan, a));
   const note = page.locator('textarea'); if (await note.count()) await note.first().fill('checked');
-  await page.getByRole('button', { name: 'Submit' }).click({ timeout: 10000 }).catch((e) => console.log('  click failed', e.message.split('\n')[0]));
-  await page.waitForTimeout(3000); console.log('  status now:', await state());
+  await page.getByRole('button', { name: 'Submit' }).click({ timeout: 10000 }).catch((e) => console.log('  click failed', e.message.slice(0, 700)));
+  await page.waitForTimeout(3000); await page.screenshot({ path: `shots/flow-${a.replace(' ', '-')}.png` }); console.log('  status now:', await state());
 }
 await browser.close();
