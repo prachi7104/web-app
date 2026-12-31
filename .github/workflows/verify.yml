@@ -16,7 +16,7 @@ jobs:
         with: { node-version: '26.13.0' }
       - run: mkdir -p /tmp/pw && cp verify/live.mjs /tmp/pw && cd /tmp/pw && npm init -y >/dev/null && npm i playwright && npx playwright install --with-deps chromium
       - uses: actions/download-artifact@v7
-        with: { path: apps, pattern: 'app-*', run-id: 53004690385, github-token: '${{ github.token }}' }
+        with: { path: apps, pattern: 'app-*', run-id: 53007877673, github-token: '${{ github.token }}' }
       - run: |
           for i in $(seq 90); do [ "$(docker inspect -f '{{.State.Health.Status}}' e2e-fineract)" = healthy ] && break; sleep 5; done
           NET=$(docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{end}}' e2e-fineract)
