@@ -174,8 +174,14 @@ try {
   await step(officer, 'PREVIEW'); await officer.locator('mifosx-loans-account-preview-step button', { hasText: 'Submit' }).click(); await officer.waitForTimeout(1200);
   await officer.screenshot({ path: 'shots/after-11-maker-checker.png' });
   console.log('  maker-checker', officer.url(), '|', (await officer.locator('.cdk-overlay-container').innerText()).replace(/\s+/g, ' ').slice(0, 300));
-  const waiting = await ok('GET', '/makercheckers'); console.log('  waiting', JSON.stringify(waiting).slice(0, 900));
-  check('maker-checker: no loan before approval', (await loans()).length === third); check('maker-checker: every application waits', waiting.filter((w) => w.actionName === 'CREATE').length === 2, waiting.length);
+  const queue = async () => (await ok('GET', '/makercheckers')).filter((w) => w.actionName === 'CREATE').length;
+  check('maker-checker, two members: refused, nothing created or queued', (await loans()).length === third && (await queue()) === 0 && officer.url().endsWith('/bulk-jlg-loans/create'));
+  await officer.waitForTimeout(3500); await step(officer, 'Client Members'); await member(officer, ids.bela).locator('mat-checkbox input').first().uncheck();
+  await step(officer, 'PREVIEW'); await officer.locator('mifosx-loans-account-preview-step button', { hasText: 'Submit' }).click(); await officer.waitForTimeout(1200);
+  const said = (await officer.locator('.cdk-overlay-container').innerText()).replace(/\s+/g, ' '); await officer.waitForTimeout(1500);
+  console.log('  maker-checker one member:', said, '|', officer.url(), '| loans', (await loans()).length - third, 'queued', await queue());
+  check('maker-checker, one member: says sent for approval only when it is queued', /approval/i.test(said) === ((await queue()) === 1), said);
+  const single = await fetch(API + '/loans?limit=1', { headers: { 'Fineract-Platform-TenantId': 'default', Authorization: 'Basic ' + Buffer.from('officer:' + secret).toString('base64') } }); console.log('  maker-checker officer reads loans', single.status);
 
   await page.goto(`${base}/#/groups/${plain}/loans-accounts/bulk-jlg-loans/create`); await page.waitForTimeout(3000);
   check('a group without a meeting gets a hint', (await page.getByTestId('no-meeting').count()) === 1); await full(page, 'after-12-no-meeting');
