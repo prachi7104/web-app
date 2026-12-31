@@ -1,0 +1,87 @@
+name: verify
+on:
+  push:
+    branches: ['verify/**']
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with: { fetch-depth: 3 }
+      - uses: actions/setup-node@v6
+        with: { node-version: '26.13.0', cache: npm }
+      - run: npm ci
+      - name: Format and lint of the changed files
+        if: always()
+        run: |
+          F=$(git diff --name-only HEAD~2 HEAD~1)
+          npx prettier --write $F > /dev/null; git diff --exit-code; npx eslint $(echo "$F" | grep ts$); npx htmlhint $(echo "$F" | grep html$) --config .htmlhintrc
+      - name: Tests with the fix
+        if: always()
+        run: npx jest --config jest.config.ts --ci src/app/loans src/app/tasks
+      - name: Tests without the fix (must fail)
+        if: always()
+        run: |
+          git checkout HEAD~2 -- $(git diff --name-only HEAD~2 HEAD~1 | grep -v spec.ts)
+          if npx jest --config jest.config.ts --ci src/app/loans/loans-view src/app/tasks/checker-inbox-and-tasks-tabs/loan-approval > red.txt 2>&1; then cat red.txt; exit 1; fi
+          grep -E "●.*›|^Tests:|^Test Suites:|TS[0-9]+" red.txt | sort -u
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with: { fetch-depth: 3 }
+      - uses: actions/setup-node@v6
+        with: { node-version: '26.13.0', cache: npm }
+      - run: git checkout HEAD~1 && npm ci
+      - run: npx eslint . && npx stylelint "src/**/*.scss" && npx prettier . --check && npx htmlhint "src" --config .htmlhintrc
+      - run: npm run test:typecheck
+        if: always()
+      - run: node scripts/check-file-headers.js src/app/loans/loans-view/loan-account-actions/submit-permissions.spec.ts
+        if: always()
+  jest:
+    runs-on: ubuntu-latest
+    strategy: { fail-fast: false, matrix: { shard: [1, 2, 3, 4] } }
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with: { node-version: '26.13.0', cache: npm }
+      - run: npm ci
+      - run: npm run test:ci -- --shard=${{ matrix.shard }}/4
+  build:
+    runs-on: ubuntu-latest
+    strategy: { matrix: { include: [{ name: before, ref: HEAD~2 }, { name: after, ref: HEAD~1 }] } }
+    steps:
+      - uses: actions/checkout@v6
+        with: { fetch-depth: 3 }
+      - run: git checkout ${{ matrix.ref }}
+      - uses: actions/setup-node@v6
+        with: { node-version: '26.13.0', cache: npm }
+      - run: npm ci
+      - run: npm run build:prod
+      - uses: actions/upload-artifact@v7
+        with: { name: 'app-${{ matrix.name }}', path: dist/web-app/browser, include-hidden-files: true }
+  live:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - run: docker compose -f docker-compose.e2e.yml up -d db fineract
+      - uses: actions/setup-node@v6
+        with: { node-version: '26.13.0' }
+      - run: mkdir -p /tmp/pw && cp verify/live.mjs /tmp/pw && cd /tmp/pw && npm init -y >/dev/null && npm i playwright && npx playwright install --with-deps chromium
+      - uses: actions/download-artifact@v7
+        with: { path: apps }
+      - run: |
+          for i in $(seq 90); do [ "$(docker inspect -f '{{.State.Health.Status}}' e2e-fineract)" = healthy ] && break; sleep 5; done
+          NET=$(docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{end}}' e2e-fineract)
+          run() { docker run -d --name web-$1 --network $NET -p $2:80 -e E2E_PROXY_TARGET=https://fineract:8443 -e FINERACT_API_URLS= -e FINERACT_API_URL= -e FINERACT_API_PROVIDER=/fineract-provider/api -e FINERACT_API_VERSION=/v1 -e FINERACT_PLATFORM_TENANT_IDENTIFIER=default -e MIFOS_DEFAULT_LANGUAGE=en-US -e MIFOS_SUPPORTED_LANGUAGES=en-US -e MIFOS_PRODUCTION_MODE_ENABLE_RBAC=true -v $PWD/config/e2e/nginx-e2e.conf.template:/etc/nginx/templates/default.conf.template:ro -v $PWD/apps/app-$1:/usr/share/nginx/html nginx:1.31.11-alpine3.24 /bin/sh -c "envsubst '\$E2E_PROXY_TARGET' < /etc/nginx/templates/default.conf.template > /etc/nginx/conf.d/default.conf && envsubst < /usr/share/nginx/html/assets/env.template.js > /usr/share/nginx/html/assets/env.js && nginx -g 'daemon off;'"; }
+          run before 4200; run after 4201; sleep 4; curl -s localhost:4201/assets/env.js | grep -i rbac
+      - run: cd /tmp/pw && node live.mjs
+      - if: failure()
+        run: docker logs web-after --tail 20; docker logs e2e-fineract --tail 60
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: shots, path: /tmp/pw/shots }
