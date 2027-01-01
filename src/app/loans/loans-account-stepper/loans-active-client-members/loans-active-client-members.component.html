@@ -53,8 +53,21 @@
           </mat-form-field>
         </td>
       </ng-container>
-      <tr mat-header-row *matHeaderRowDef="displayedColumn"></tr>
-      <tr mat-row *matRowDef="let row; columns: displayedColumn"></tr>
+      <!-- Linked Savings Account Column -->
+      <ng-container matColumnDef="linkedAccount">
+        <th mat-header-cell *matHeaderCellDef>{{ 'labels.inputs.Linked Savings Account' | translate }}</th>
+        <td mat-cell *matCellDef="let element">
+          @if (linkedAccounts?.get(element.id); as account) {
+            {{ account.accountNo }}
+          } @else {
+            <span [class.missing-account]="element.selected">
+              {{ 'labels.text.No active account in the GSIM account' | translate }}
+            </span>
+          }
+        </td>
+      </ng-container>
+      <tr mat-header-row *matHeaderRowDef="columns"></tr>
+      <tr mat-row *matRowDef="let row; columns: columns"></tr>
     </table>
   </div>
 }

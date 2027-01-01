@@ -98,6 +98,8 @@ export class LoansAccountDetailsStepComponent extends LoanProductBaseComponent i
   @Input() productSelectionOnly = false;
   /** The form is shared by one JLG loan per member, so what belongs to a single loan is not asked here. */
   @Input() loanPerMember = false;
+  /** Accounts to offer under Link savings instead of the ones of the product template. */
+  @Input() linkedAccountOptions: { id: number; accountNo: string; productName?: string }[] | null = null;
 
   /** Minimum date allowed. */
   minDate = new Date(2000, 0, 1);

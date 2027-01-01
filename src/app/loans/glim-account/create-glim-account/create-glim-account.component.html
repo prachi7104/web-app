@@ -40,6 +40,7 @@
       <mifosx-loans-account-details-step
         [loansAccountTemplate]="loansAccountTemplate"
         [loanProductsBasicDetails]="loanProductsBasicDetails"
+        [linkedAccountOptions]="gsimOptions"
         (loansAccountProductTemplate)="setTemplate($event)"
       >
       </mifosx-loans-account-details-step>
@@ -78,6 +79,7 @@
         [activeClientMembers]="activeClientMembers"
         [loansAccountFormValid]="loansAccountFormValid"
         [loanPurposeOptions]="loansAccountProductTemplate?.loanPurposeOptions ?? []"
+        [linkedAccounts]="linkedAccounts"
       >
       </mifosx-loans-active-client-members>
     </mat-step>
