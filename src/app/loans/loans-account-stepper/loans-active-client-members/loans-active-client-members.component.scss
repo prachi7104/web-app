@@ -42,3 +42,7 @@ mat-divider {
 .tableName {
   padding-left: 2%;
 }
+
+.missing-account {
+  color: var(--mat-sys-error, #b3261e);
+}

@@ -600,7 +600,8 @@ const routes: Routes = [
         resolve: {
           loansAccountTemplate: GLIMLoanTemplateResolver,
           loanProductsBasicDetails: LoanProductsResolver,
-          groupsData: GroupViewResolver
+          groupsData: GroupViewResolver,
+          gsimAccounts: GSIMAccountsResolver
         }
       },
       {

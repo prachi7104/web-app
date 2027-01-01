@@ -17,7 +17,7 @@ import { TranslateModule } from '@ngx-translate/core';
 import { LoansActiveClientMembersComponent } from './loans-active-client-members.component';
 
 describe('LoansActiveClientMembersComponent', () => {
-  it('offers the loan purposes of the template and keeps the one picked for a member', async () => {
+  beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [
         LoansActiveClientMembersComponent,
@@ -31,6 +31,9 @@ describe('LoansActiveClientMembersComponent', () => {
       ]
     }).compileComponents();
     TestBed.inject(FaIconLibrary).addIcons(faArrowLeft, faArrowRight);
+  });
+
+  it('offers the loan purposes of the template and keeps the one picked for a member', () => {
     const members: any[] = [
       { id: 1, displayName: 'Asha Rao' },
       { id: 2, displayName: 'Ravi Patel' }
@@ -56,5 +59,54 @@ describe('LoansActiveClientMembersComponent', () => {
       12,
       undefined
     ]);
+  });
+
+  describe('linked savings accounts', () => {
+    const members = (...selected: number[]) => [
+      { id: 1, displayName: 'Asha Rao', principal: 400, selected: selected.includes(1) },
+      { id: 2, displayName: 'Ravi Patel', principal: 600, selected: selected.includes(2) }
+    ];
+
+    const open = (activeClientMembers: any[], linkedAccounts: Map<number, { accountNo: string }> | null) => {
+      const fixture = TestBed.createComponent(LoansActiveClientMembersComponent);
+      fixture.componentRef.setInput('activeClientMembers', activeClientMembers);
+      fixture.componentRef.setInput('linkedAccounts', linkedAccounts);
+      fixture.detectChanges();
+      return fixture;
+    };
+
+    it('shows the account of each member and marks a selected member without one', () => {
+      const fixture = open(
+        members(1, 2),
+        new Map([[
+            1,
+            { accountNo: '000000071' }
+          ]])
+      );
+
+      const cells = Array.from<HTMLElement>(fixture.nativeElement.querySelectorAll('td.mat-column-linkedAccount'));
+      expect(cells.map((cell) => cell.textContent.trim())).toEqual([
+        '000000071',
+        'labels.text.No active account in the GSIM account'
+      ]);
+      expect(cells[1].querySelector('.missing-account')).not.toBeNull();
+    });
+
+    it('does not accept a selected member without an account', () => {
+      const accounts = new Map([[
+          1,
+          { accountNo: '000000071' }
+        ]]);
+
+      expect(open(members(1, 2), accounts).componentInstance.isValid).toBe(false);
+      expect(open(members(1), accounts).componentInstance.isValid).toBe(true);
+    });
+
+    it('has no account column and needs no account when the loans are not linked', () => {
+      const fixture = open(members(1, 2), null);
+
+      expect(fixture.nativeElement.querySelector('.mat-column-linkedAccount')).toBeNull();
+      expect(fixture.componentInstance.isValid).toBe(true);
+    });
   });
 });

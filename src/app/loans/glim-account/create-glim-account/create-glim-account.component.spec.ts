@@ -12,9 +12,9 @@ jest.mock('jspdf-autotable', () => ({ __esModule: true, default: (): void => und
 import { DatePipe } from '@angular/common';
 import { TestBed } from '@angular/core/testing';
 import { QueryList } from '@angular/core';
+import { FormControl, FormGroup } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { of } from 'rxjs';
-import { I18nService } from 'app/core/i18n/i18n.service';
 import { AlertService } from 'app/core/alert/alert.service';
 import { ClientsService } from 'app/clients/clients.service';
 import { SettingsService } from 'app/settings/settings.service';
@@ -58,8 +58,7 @@ describe('CreateGlimAccountComponent', () => {
         { provide: LoansService, useValue: {} },
         { provide: SettingsService, useValue: {} },
         { provide: ClientsService, useValue: {} },
-        { provide: Dates, useValue: {} },
-        { provide: I18nService, useValue: {} }
+        { provide: Dates, useValue: {} }
       ]
     });
     return TestBed.runInInjectionContext(() => new CreateGlimAccountComponent());
@@ -97,8 +96,7 @@ describe('CreateGlimAccountComponent batch request', () => {
         { provide: LoansService, useValue: {} },
         { provide: SettingsService, useValue: { language: { code: 'en' }, dateFormat: 'dd MMMM yyyy' } },
         { provide: ClientsService, useValue: {} },
-        { provide: Dates, useValue: { formatDate: (): string => '15 October 2026' } },
-        { provide: I18nService, useValue: {} }
+        { provide: Dates, useValue: { formatDate: (): string => '15 October 2026' } }
       ]
     });
     const component = TestBed.runInInjectionContext(() => new CreateGlimAccountComponent());
@@ -270,7 +268,6 @@ describe('CreateGlimAccountComponent dates and refusals', () => {
           provide: Dates,
           useValue: { formatDate: (value: any, format: string) => new DatePipe('en').transform(value, format) }
         },
-        { provide: I18nService, useValue: {} },
         { provide: AlertService, useValue: { alert } }
       ]
     });
@@ -337,5 +334,108 @@ describe('CreateGlimAccountComponent dates and refusals', () => {
       message:
         'QA22C One: The parameter `loanTermFrequency` is mandatory.\nThe parameter `numberOfRepayments` is mandatory.'
     });
+  });
+});
+
+describe('CreateGlimAccountComponent savings link', () => {
+  /** GET /groups/1/gsimaccounts: a GSIM account whose id (7) is not a savings account id. */
+  const GSIM_ACCOUNTS = [
+    { gsimId: 7, groupId: 1, accountNumber: '000000007', childGSIMAccounts: [
+        { id: 71 },
+        { id: 72 }
+      ] }
+  ];
+  const ACCOUNT_OPTIONS = [
+    { id: 71, accountNo: '0000000071', productName: 'Group Savings', clientId: 4 },
+    { id: 72, accountNo: '0000000072', productName: 'Group Savings', clientId: 5 }
+  ];
+  const template = (accountLinkingOptions: any[]) => ({ currency: { code: 'USD' }, accountLinkingOptions });
+  let detailsForm: FormGroup;
+
+  function create(accountLinkingOptions = ACCOUNT_OPTIONS): CreateGlimAccountComponent {
+    TestBed.configureTestingModule({
+      providers: [
+        {
+          provide: ActivatedRoute,
+          useValue: {
+            data: of({
+              loansAccountTemplate: { group: { id: 1 } },
+              groupsData: { activeClientMembers: [] },
+              gsimAccounts: GSIM_ACCOUNTS
+            })
+          }
+        },
+        { provide: Router, useValue: {} },
+        { provide: LoansService, useValue: { getLoansAccountTemplateResource: () => of({}) } },
+        { provide: SettingsService, useValue: { language: { code: 'en' }, dateFormat: 'dd MMMM yyyy' } },
+        { provide: ClientsService, useValue: {} },
+        { provide: Dates, useValue: { formatDate: (): string => '01 January 2027' } }
+      ]
+    });
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const component = TestBed.runInInjectionContext(() => new CreateGlimAccountComponent());
+    detailsForm = new FormGroup({
+      linkAccountId: new FormControl<number | string>(''),
+      createStandingInstructionAtDisbursement: new FormControl(false)
+    });
+    component.loansAccountDetailsStep = {
+      loansAccountDetailsForm: detailsForm,
+      get loansAccountDetails() {
+        return { productId: 6, ...detailsForm.getRawValue() };
+      }
+    } as any;
+    component.loansActiveClientMembers = {
+      selectedClientMembers: {
+        selectedMembers: [
+          { id: 4, principal: 400 },
+          { id: 5, principal: 600 }
+        ]
+      }
+    } as any;
+    component.selectedMembers = component.loansActiveClientMembers.selectedClientMembers;
+    component.loansAccountTermsStep = { loansAccountTerms: {}, loanCollateral: {}, disbursementData: {} } as any;
+    component.loansAccountChargesStep = { loansAccountCharges: { charges: [] } } as any;
+    component.setTemplate(template(accountLinkingOptions));
+    return component;
+  }
+
+  const sentLinks = (component: CreateGlimAccountComponent) =>
+    component.buildRequestData().map((request) => JSON.parse(request.body).linkAccountId);
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it("links each loan to its own member's account of the GSIM account", () => {
+    const component = create();
+    detailsForm.patchValue({ linkAccountId: 7 });
+
+    expect(sentLinks(component)).toEqual([
+      71,
+      72
+    ]);
+  });
+
+  it('links no loan when no GSIM account is picked', () => {
+    expect(sentLinks(create())).toEqual([
+      undefined,
+      undefined
+    ]);
+  });
+
+  it('does not give the GSIM account id to the schedule and preview steps', () => {
+    const component = create();
+    detailsForm.patchValue({ linkAccountId: 7 });
+
+    expect(component.loansAccount).not.toHaveProperty('linkAccountId');
+  });
+
+  it('drops the GSIM account and the standing instruction when the next product can not use them', () => {
+    const component = create();
+    detailsForm.patchValue({ linkAccountId: 7, createStandingInstructionAtDisbursement: true });
+
+    component.setTemplate(template(ACCOUNT_OPTIONS));
+    expect(detailsForm.value.linkAccountId).toBe(7);
+
+    component.setTemplate(template([]));
+    expect(detailsForm.value).toEqual({ linkAccountId: '', createStandingInstructionAtDisbursement: false });
   });
 });

@@ -59,6 +59,8 @@ export class LoansActiveClientMembersComponent implements OnInit {
   @Input() loansAccountFormValid: boolean;
   /** Loan Purpose Options of the loan template */
   @Input() loanPurposeOptions: { id: number; name: string }[] = [];
+  /** Savings account each member's loan is linked to, by client id. Null when the loans are not linked. */
+  @Input() linkedAccounts: ReadonlyMap<number, { accountNo: string }> | null = null;
 
   constructor() {
     this.loanId = this.route.snapshot.params['loanId'];
@@ -74,17 +76,36 @@ export class LoansActiveClientMembersComponent implements OnInit {
     'purpose',
     'amount'
   ];
+  /** Table Displayed Columns when the loans are linked to savings accounts */
+  private readonly displayedColumnWithLink: string[] = [
+    ...this.displayedColumn,
+    'linkedAccount'
+  ];
 
   ngOnInit(): void {
     this.dataSource = new MatTableDataSource<any>(this.activeClientMembers);
   }
 
+  get columns(): string[] {
+    return this.linkedAccounts ? this.displayedColumnWithLink : this.displayedColumn;
+  }
+
   get isValid() {
     return (
       !this.activeClientMembers ||
-      this.selectedClientMembers?.selectedMembers?.reduce((acc: any, cur: any) => acc + (cur.principal ?? 0), 0) > 0
+      (this.selectedClientMembers?.selectedMembers?.reduce((acc: any, cur: any) => acc + (cur.principal ?? 0), 0) > 0 &&
+        this.everySelectedMemberLinked)
     );
   }
+
+  /** Fineract refuses the whole application when one of the loans can't be linked. */
+  private get everySelectedMemberLinked(): boolean {
+    return (
+      !this.linkedAccounts ||
+      this.selectedClientMembers.selectedMembers.every((member: any) => this.linkedAccounts.has(member.id))
+    );
+  }
+
   get selectedClientMembers() {
     return { selectedMembers: this.activeClientMembers.filter((item: any) => item.selected) };
   }
