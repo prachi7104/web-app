@@ -17,7 +17,6 @@ import {
   inject
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { I18nService } from 'app/core/i18n/i18n.service';
 import { AlertService } from 'app/core/alert/alert.service';
 import { ActivatedRoute, Router } from '@angular/router';
 
@@ -40,6 +39,8 @@ import { LoansAccountPreviewStepComponent } from '../../loans-account-stepper/lo
 import { STANDALONE_SHARED_IMPORTS } from 'app/standalone-shared.module';
 import { LoanProductBasicDetails } from '../../models/loan-product.model';
 import { LOAN_PRODUCT_TYPE } from 'app/products/loan-products/models/loan-product.model';
+import { GsimSummaryResponse } from 'app/savings/gsim-account/gsim-account.model';
+import { GsimLinkOption, gsimLinkOptions } from '../gsim-link';
 
 /** How one member loan relates to the other loans of the same GLIM application. */
 interface GlimApplicationLink {
@@ -77,7 +78,6 @@ export class CreateGlimAccountComponent {
   private settingsService = inject(SettingsService);
   private clientService = inject(ClientsService);
   private dateUtils = inject(Dates);
-  private i18nService = inject(I18nService);
   private alertService = inject(AlertService);
 
   /** Imports all the step component */
@@ -110,6 +110,10 @@ export class CreateGlimAccountComponent {
   datatables: any = [];
   /** Currency Code */
   currencyCode: string;
+  /** GSIM accounts of the group */
+  private gsimAccounts: GsimSummaryResponse[] = [];
+  /** GSIM accounts the member loans can be linked to, for the selected product */
+  gsimOptions: GsimLinkOption[] = [];
 
   /**
    * Sets loans account create form.
@@ -123,12 +127,18 @@ export class CreateGlimAccountComponent {
     this.route.data
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe(
-        (data: { loansAccountTemplate: any; loanProductsBasicDetails: LoanProductBasicDetails[]; groupsData: any }) => {
+        (data: {
+          loansAccountTemplate: any;
+          loanProductsBasicDetails: LoanProductBasicDetails[];
+          groupsData: any;
+          gsimAccounts: GsimSummaryResponse[];
+        }) => {
           this.loansAccountTemplate = data.loansAccountTemplate;
           this.loanProductsBasicDetails = (data.loanProductsBasicDetails ?? []).filter(
             (product: LoanProductBasicDetails) => product.productType === LOAN_PRODUCT_TYPE.LOAN
           );
           this.dataSource = data.groupsData.activeClientMembers;
+          this.gsimAccounts = data.gsimAccounts;
         }
       );
   }
@@ -140,6 +150,11 @@ export class CreateGlimAccountComponent {
   setTemplate($event: any) {
     this.loansAccountProductTemplate = $event;
     this.currencyCode = this.loansAccountProductTemplate.currency.code;
+    this.gsimOptions = gsimLinkOptions(this.gsimAccounts, this.loansAccountProductTemplate.accountLinkingOptions);
+    // The GSIM account picked for the previous product may be in another currency.
+    if (this.loansAccountDetailsForm.value.linkAccountId && !this.linkedAccounts) {
+      this.loansAccountDetailsForm.patchValue({ linkAccountId: '', createStandingInstructionAtDisbursement: false });
+    }
     const clientId = this.loansAccountTemplate.clientId;
     if (!!clientId) {
       this.clientService.getCollateralTemplate(clientId).subscribe((response: any) => {
@@ -213,11 +228,19 @@ export class CreateGlimAccountComponent {
     return this.loansAccountTermsStep.loansAccountTermsForm.value.principal;
   }
 
+  /** Savings account each member's loan is linked to, by client id. Null when no GSIM account is picked. */
+  get linkedAccounts(): GsimLinkOption['memberAccounts'] | null {
+    const gsimId = this.loansAccountDetailsStep.loansAccountDetails?.linkAccountId;
+    return this.gsimOptions.find((option) => option.id === gsimId)?.memberAccounts ?? null;
+  }
+
   /** Retrieves Data of all forms except Currency to submit the data */
   get loansAccount() {
     this.selectedMembers = this.loansActiveClientMembers.selectedClientMembers;
+    // The details step holds the GSIM account here. Each loan is linked to its member's own account instead.
+    const { linkAccountId, ...details } = this.loansAccountDetailsStep.loansAccountDetails ?? {};
     return {
-      ...this.loansAccountDetailsStep.loansAccountDetails,
+      ...details,
       ...this.loansAccountTermsStep.loansAccountTerms,
       ...this.loansAccountChargesStep.loansAccountCharges,
       ...this.loansAccountTermsStep.loanCollateral,
@@ -268,6 +291,7 @@ export class CreateGlimAccountComponent {
       ...(glimLink.isParent ? { isParentAccount: true } : {}),
       ...(glimLink.isLast ? { lastApplication: true } : {}),
       principal: client.principal,
+      linkAccountId: this.linkedAccounts?.get(client.id)?.id,
       syncDisbursementWithMeeting: false,
       expectedDisbursementDate: this.dateUtils.formatDate(this.loansAccount.expectedDisbursementDate, dateFormat),
       submittedOnDate: this.dateUtils.formatDate(this.loansAccount.submittedOnDate, dateFormat),
@@ -336,25 +360,6 @@ export class CreateGlimAccountComponent {
     this.selectedMembers = this.loansActiveClientMembers?.selectedClientMembers;
     const memberSelected = this.loansActiveClientMembers?.selectedClientMembers?.selectedMembers ?? [];
     if (!memberSelected.length) return;
-    const gsimMemberIds = new Set(this.dataSource.map((m: any) => Number(m.id)));
-    for (const member of memberSelected) {
-      const memberId = Number(member.id);
-      // Validate savings account ownership
-      const ownerId = Number(member.linkAccountOwnerId);
-      if (member.linkAccountId && member.linkAccountOwnerId && ownerId !== memberId) {
-        this.i18nService.translate('errors.linkedSavingsAccountOwnership').subscribe((msg: string) => {
-          this.notify({ defaultUserMessage: msg, errors: [] }, { memberId });
-        });
-        return;
-      }
-      // Validate GSIM membership
-      if (!gsimMemberIds.has(memberId)) {
-        this.i18nService.translate('errors.clientNotInGSIM', { id: memberId }).subscribe((msg: string) => {
-          this.notify({ defaultUserMessage: msg, errors: [] }, { memberId });
-        });
-        return;
-      }
-    }
 
     // Use date format from settingsService for interestChargedFromDate
     const data = this.buildRequestData();

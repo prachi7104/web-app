@@ -183,7 +183,7 @@
         <mat-form-field class="flex-48">
           <mat-label>{{ 'labels.inputs.Link savings' | translate }}</mat-label>
           <mat-select formControlName="linkAccountId">
-            @for (savingaccount of accountLinkingOptions; track savingaccount) {
+            @for (savingaccount of linkedAccountOptions ?? accountLinkingOptions; track savingaccount) {
               <mat-option [value]="savingaccount.id">
                 ({{ savingaccount.accountNo }}) {{ savingaccount.productName }}
               </mat-option>

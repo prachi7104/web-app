@@ -96,6 +96,8 @@ export class LoansAccountDetailsStepComponent extends LoanProductBaseComponent i
   @Input() loanProductsBasicDetails: LoanProductBasicDetails[];
   /** Creation can reuse the product selector while a credit quotation owns the other fields. */
   @Input() productSelectionOnly = false;
+  /** Accounts to offer under Link savings instead of the ones of the product template. */
+  @Input() linkedAccountOptions: { id: number; accountNo: string; productName?: string }[] | null = null;
 
   /** Minimum date allowed. */
   minDate = new Date(2000, 0, 1);
