@@ -19,7 +19,7 @@ const fee = async (name, amount) => (await ok('POST', '/charges', { name, charge
 const fees = [await fee('Seed loan fee', 50), await fee('Tool loan fee', 5)];
 const product = async (name, shortName, extra = {}) => (await ok('POST', '/loanproducts', { name, shortName, currencyCode: 'USD', digitsAfterDecimal: 2, inMultiplesOf: 0, principal: 1000, minPrincipal: 100, maxPrincipal: 5000, numberOfRepayments: 12, repaymentEvery: 1, repaymentFrequencyType: 2, interestRatePerPeriod: 2, interestRateFrequencyType: 2, amortizationType: 1, interestType: 0, interestCalculationPeriodType: 1, transactionProcessingStrategyCode: 'mifos-standard-strategy', loanScheduleType: 'CUMULATIVE', accountingRule: 1, daysInYearType: 1, daysInMonthType: 1, isInterestRecalculationEnabled: false, locale: 'en', ...extra })).resourceId;
 const seed = await product('Seed loan', 'SEED', { charges: [{ id: fees[0] }] }), tool = await product('Tool loan', 'TOOL', { charges: [{ id: fees[1] }] });
-const tranche = await product('House loan in tranches', 'TRCH', { multiDisburseLoan: true, maxTrancheCount: 3, outstandingLoanBalance: 5000 });
+const tranche = await product('House loan in tranches', 'TRCH', { allowPartialPeriodInterestCalculation: true, multiDisburseLoan: true, maxTrancheCount: 3, outstandingLoanBalance: 5000 });
 const surveyed = await product('Surveyed loan', 'SRVY');
 const memberLoans = async () => (await ok('GET', `/groups/${group}/accounts`)).memberLoanAccounts ?? [];
 
