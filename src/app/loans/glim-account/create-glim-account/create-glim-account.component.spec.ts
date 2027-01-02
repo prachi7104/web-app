@@ -307,6 +307,117 @@ describe('CreateGlimAccountComponent dates and refusals', () => {
     ]);
   });
 
+  describe('tranches', () => {
+    /** Tranches sent for the members, who borrow 400 and 600, when the Terms step has these tranches for 1,000. */
+    function tranchesFor(amounts: any[], decimalPlaces = 2, principals = [400, 600]) {
+      const component = createComponent({ principalAmount: 1000 });
+      component.loansAccountProductTemplate = { currency: { code: 'USD', decimalPlaces } };
+      component.selectedMembers.selectedMembers.forEach((member: any, i: number) => (member.principal = principals[i]));
+      (component.loansAccountTermsStep as any).disbursementData = {
+        disbursementData: amounts.map((principal, month) => ({
+          principal,
+          expectedDisbursementDate: new Date(2027, month, 4)
+        }))
+      };
+      return component.buildRequestData().map((request) => JSON.parse(request.body).disbursementData);
+    }
+
+    it('gives each member a share in proportion to their principal, with dates in the request date format', () => {
+      expect(
+        tranchesFor([
+          600,
+          400
+        ])
+      ).toEqual([
+        [
+          { expectedDisbursementDate: '04 January 2027', principal: 240 },
+          { expectedDisbursementDate: '04 February 2027', principal: 160 }
+        ],
+        [
+          { expectedDisbursementDate: '04 January 2027', principal: 360 },
+          { expectedDisbursementDate: '04 February 2027', principal: 240 }
+        ]
+      ]);
+    });
+
+    it.each([
+      [
+        2,
+        [
+          33.35,
+          33.35,
+          33.35
+        ],
+        100.05
+      ],
+      [
+        2,
+        [
+          0.02,
+          0.01,
+          0.02
+        ],
+        0.05
+      ],
+      [
+        0,
+        [
+          33,
+          34,
+          33
+        ],
+        100
+      ]
+    ])('rounds to %i decimals without exceeding the principal of the member', (decimals, expected, principal) => {
+      const [tranches] = tranchesFor(
+        [
+          333.33,
+          333.33,
+          333.34
+        ],
+        decimals,
+        [
+          principal,
+          600
+        ]
+      );
+      expect(tranches.map((tranche: any) => tranche.principal)).toEqual(expected);
+    });
+
+    it('sends a part of the principal when the tranches cover only a part of it', () => {
+      const [tranches] = tranchesFor([500]);
+      expect(tranches.map((tranche: any) => tranche.principal)).toEqual([200]);
+    });
+
+    it('sends none when none were entered', () => {
+      expect(tranchesFor([])).toEqual([
+        [],
+        []
+      ]);
+    });
+  });
+
+  it('drops the charges and tranches of the previous product when the product changes', () => {
+    const component = createComponent();
+    const getLoansAccountTemplateResource = jest.fn(() => of({ multiDisburseLoan: false }));
+    (TestBed.inject(LoansService) as any).getLoansAccountTemplateResource = getLoansAccountTemplateResource;
+    Object.assign(component.loansAccountChargesStep, { chargesDataSource: [{ chargeId: 1, amount: 50 }] });
+    Object.assign(component.loansAccountTermsStep, {
+      disbursementDataSource: [{ principal: 600 }],
+      totalMultiDisbursed: 600,
+      isMultiDisbursedCompleted: true
+    });
+
+    component.setTemplate({ loanProductId: 7, currency: { code: 'USD' } });
+
+    expect(component.loansAccountChargesStep.chargesDataSource).toEqual([]);
+    expect(component.loansAccountTermsStep).toMatchObject({
+      disbursementDataSource: [],
+      totalMultiDisbursed: 0,
+      isMultiDisbursedCompleted: false
+    });
+  });
+
   it('sends null for the dates left empty', () => {
     const component = createComponent({ repaymentsStartingFromDate: '', interestChargedFromDate: '' });
 

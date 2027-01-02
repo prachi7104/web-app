@@ -138,6 +138,7 @@ export class CreateGlimAccountComponent {
    * @param {any} $event API response
    */
   setTemplate($event: any) {
+    this.clearChargesAndTranches();
     this.loansAccountProductTemplate = $event;
     this.currencyCode = this.loansAccountProductTemplate.currency.code;
     const clientId = this.loansAccountTemplate.clientId;
@@ -160,6 +161,17 @@ export class CreateGlimAccountComponent {
       this.multiDisburseLoan = response.multiDisburseLoan;
     });
     this.setDatatables();
+  }
+
+  /**
+   * Drops the charges and tranches of the previous product. The steps stay on the page when the product changes, and
+   * the charges step fills its table from the new product only when it is empty.
+   */
+  private clearChargesAndTranches(): void {
+    this.loansAccountChargesStep.chargesDataSource = [];
+    this.loansAccountTermsStep.disbursementDataSource = [];
+    this.loansAccountTermsStep.totalMultiDisbursed = 0;
+    this.loansAccountTermsStep.isMultiDisbursedCompleted = false;
   }
 
   setDatatables(): void {
@@ -268,6 +280,7 @@ export class CreateGlimAccountComponent {
       ...(glimLink.isParent ? { isParentAccount: true } : {}),
       ...(glimLink.isLast ? { lastApplication: true } : {}),
       principal: client.principal,
+      disbursementData: this.memberTranches(client.principal, dateFormat),
       syncDisbursementWithMeeting: false,
       expectedDisbursementDate: this.dateUtils.formatDate(this.loansAccount.expectedDisbursementDate, dateFormat),
       submittedOnDate: this.dateUtils.formatDate(this.loansAccount.submittedOnDate, dateFormat),
@@ -292,6 +305,29 @@ export class CreateGlimAccountComponent {
     delete data.isFloatingInterestRate;
 
     return JSON.stringify(data);
+  }
+
+  /**
+   * Tranches of one member loan. The Terms step has them for its own principal, so each member gets the same share of
+   * the member's principal. Fineract refuses a loan whose tranches add up to more than its principal, so the running
+   * total is rounded instead of each tranche.
+   */
+  private memberTranches(memberPrincipal: number, dateFormat: string): any[] {
+    const { disbursementData, principalAmount } = this.loansAccount;
+    const decimals = this.loansAccountProductTemplate?.currency?.decimalPlaces ?? 2;
+    const round = (amount: number) => Number(amount.toFixed(decimals));
+    let entered = 0;
+    let allotted = 0;
+    return (disbursementData ?? []).map((tranche: any) => {
+      entered += Number(tranche.principal);
+      const total = round((entered * memberPrincipal) / principalAmount);
+      const principal = round(total - allotted);
+      allotted = total;
+      return {
+        expectedDisbursementDate: this.dateUtils.formatDate(tranche.expectedDisbursementDate, dateFormat),
+        principal
+      };
+    });
   }
 
   /** Request Body Data */
