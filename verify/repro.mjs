@@ -50,11 +50,11 @@ await scenario('1 API: what Fineract accepts for a GLIM loan with tranches', asy
   console.log('approve for the group', approve.status, approve.status >= 300 ? why(approve.data) : '');
   const pay = await call('POST', `/loans/glimAccount/${glim}?command=disburse`, { actualDisbursementDate: today, ...D });
   console.log('disburse for the group', pay.status, pay.status >= 300 ? why(pay.data) : '');
-  for (const id of loans) { const l = await ok('GET', `/loans/${id}?associations=all`); console.log('loan', id, l.status.value, 'principal', l.principal, 'disbursed', l.summary?.principalDisbursed, JSON.stringify(l.disbursementDetails?.map((d) => [d.principal, d.expectedDisbursementDate, d.actualDisbursementDate]))); }
+  for (const id of loans) { const l = await ok('GET', `/loans/${id}?associations=all`); console.log('loan', id, l.status.value, 'principal', l.principal, 'disbursed', l.summary?.principalDisbursed, JSON.stringify(l.disbursementDetails?.map((d) => [d.principal, d.expectedDisbursementDate, d.actualDisbursementDate])), 'entries', JSON.stringify(l.transactions?.map((x) => [x.type.value, x.amount, x.outstandingLoanBalance])), 'can disburse again', l.canDisburse); }
 });
 
 await scenario('2 API: edit a recurring deposit to an amount that rounds to zero', async () => {
-  const rd = (await ok('POST', '/recurringdepositproducts', { name: 'Monthly deposit', shortName: 'RDMO', description: 'x', currencyCode: 'USD', digitsAfterDecimal: 2, inMultiplesOf: 0, interestCompoundingPeriodType: 1, interestPostingPeriodType: 4, interestCalculationType: 1, interestCalculationDaysInYearType: 365, accountingRule: 1, preClosurePenalApplicable: false, minDepositTerm: 1, minDepositTermTypeId: 2, depositAmount: 100, isMandatoryDeposit: false, allowWithdrawal: false, adjustAdvanceTowardsFuturePayments: false, charts: [{ fromDate: start, chartSlabs: [{ periodType: 2, fromPeriod: 1, annualInterestRate: 5, description: 'all' }], ...D }], ...D })).resourceId;
+  const rd = (await ok('POST', '/recurringdepositproducts', { name: 'Monthly deposit', shortName: 'RDMO', description: 'x', currencyCode: 'USD', digitsAfterDecimal: 2, inMultiplesOf: 0, interestCompoundingPeriodType: 1, interestPostingPeriodType: 4, interestCalculationType: 1, interestCalculationDaysInYearType: 365, accountingRule: 1, preClosurePenalApplicable: false, minDepositTerm: 1, minDepositTermTypeId: 2, depositAmount: 100, isMandatoryDeposit: false, allowWithdrawal: false, adjustAdvanceTowardsFuturePayments: false, charts: [{ fromDate: start, chartSlabs: [{ periodType: 2, fromPeriod: 1, annualInterestRate: 5, description: 'all' }], ...D }], locale: 'en' })).resourceId;
   const account = (await ok('POST', '/recurringdepositaccounts', { clientId: ids.asha, productId: rd, submittedOnDate: '2026-12-01', depositAmount: 100, mandatoryRecommendedDepositAmount: 100, depositPeriod: 12, depositPeriodFrequencyId: 2, recurringFrequency: 1, recurringFrequencyType: 2, expectedFirstDepositOnDate: '2026-12-01', isCalendarInherited: false, ...D })).savingsId;
   await ok('POST', `/recurringdepositaccounts/${account}?command=approve`, { approvedOnDate: '2026-12-01', ...D });
   await ok('POST', `/recurringdepositaccounts/${account}?command=activate`, { activatedOnDate: '2026-12-01', ...D });
@@ -88,7 +88,7 @@ await page.waitForTimeout(1500);
 const step = async (name) => { await page.locator('mat-step-header', { hasText: name }).first().click(); await page.waitForTimeout(700); };
 const product2 = async (name) => { await step('DETAILS'); await page.locator('mat-select[formcontrolname="productId"]').click(); await page.locator('mat-option', { hasText: name }).first().click(); await page.waitForTimeout(1800); };
 async function open(path, name) {
-  await page.goto(base + '/#/login'); await page.goto(`${base}/#/${path}`); await page.waitForTimeout(2500); await product2(name);
+  await page.goto(base + '/#/login'); await page.goto(`${base}/#/${path}`); await page.waitForTimeout(1500); const leave = page.getByRole('button', { name: 'Leave and discard changes' }); if (await leave.isVisible()) { await leave.click(); await page.waitForTimeout(1000); await page.goto(`${base}/#/${path}`); } await page.waitForTimeout(2000); await product2(name);
   for (const control of ['submittedOnDate', 'expectedDisbursementDate']) {
     await page.locator(`mat-form-field:has(input[formcontrolname="${control}"]) mat-datepicker-toggle button`).click();
     await page.locator('.mat-calendar-body-today').click(); await page.waitForTimeout(400);
@@ -110,32 +110,19 @@ async function submit() {
   console.log('  page', page.url().split('#')[1], '| message:', (await page.locator('mat-snack-bar-container').allInnerTexts()).join(' ').replace(/\s+/g, ' '));
 }
 const principal = async (value) => { await step('TERMS'); const x = page.locator('mifosx-loans-account-terms-step mifosx-input-amount input').first(); await x.click(); await page.keyboard.press('Control+A'); await page.keyboard.type(String(value)); await x.blur(); await page.waitForTimeout(400); };
-const schedule = async () => { const t = (await page.locator('mifosx-loans-account-schedule-step').innerText()).replace(/\s+/g, ' '); return t.slice(0, 260); };
+const schedule = async () => { const t = (await page.locator('mifosx-loans-account-schedule-step').innerText()).replace(/\s+/g, ' '); return t.slice(0, 700); };
 
-await scenario('3 GLIM: a product with tranches', async () => {
-  await open(glim, 'House loan'); await step('TERMS'); await addTranche(600); await addTranche(400); await full('3-terms');
-  await members([[ids.asha, 1000], [ids.bela, 500]]); const had = (await memberLoans()).length; await submit(); await full('3-after-submit');
-  console.log('  new loans', (await memberLoans()).length - had);
+await scenario('4 GLIM: tranches entered, then a product without tranches', async () => {
+  await open(glim, 'House loan'); await step('TERMS'); await addTranche(600); await product2('Tool loan');
+  await members([[ids.asha, 1000]]); await submit();
 });
-await scenario('4 GLIM: change the product after the tranches', async () => {
-  await open(glim, 'House loan'); await step('TERMS'); await addTranche(600); await product2('Seed loan'); await product2('House loan'); await step('TERMS');
-  console.log('  tranche rows left', await page.locator('mifosx-loans-account-terms-step table tr.mat-mdc-row').filter({ visible: true }).count()); await full('4-terms');
-});
-await scenario('5 GLIM: change the product, which charges are applied', async () => {
-  await open(glim, 'Seed loan'); await product2('Tool loan'); await step('CHARGES'); await full('5-charges');
-  await members([[ids.asha, 1000], [ids.bela, 500]]); await submit();
-  for (const l of (await memberLoans()).slice(-2)) { const x = await ok('GET', `/loans/${l.id}?associations=charges`); console.log('  saved loan', l.id, x.loanProductName, JSON.stringify(x.charges?.map((c) => [c.name, c.amount]))); }
-});
-await scenario('6 Single loan: change the product, which charges are applied', async () => {
-  await open(single, 'Seed loan'); await product2('Tool loan'); await step('CHARGES'); console.log('  rows', (await page.locator('mifosx-loans-account-charges-step tr.mat-mdc-row').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ')));
-});
-for (const [name, path] of [['7 Single loan: schedule after the principal changes', single], ['8 GLIM: schedule after the principal changes', glim]]) await scenario(name, async () => {
+for (const [name, path] of [['7 Single loan: schedule after the interest rate changes', single], ['8 GLIM: schedule after the interest rate changes', glim]]) await scenario(name, async () => {
   await open(path, 'Tool loan'); if (path === glim) await members([[ids.asha, 1000]]);
   await step('REPAYMENT SCHEDULE'); await page.getByRole('button', { name: 'Generate Repayment Schedule' }).click(); await page.waitForTimeout(2500); const first = await schedule();
-  await principal(2000); await step('REPAYMENT SCHEDULE'); const then = await schedule(); await full(name[0] + '-schedule');
+  await step('TERMS'); const rate = page.locator('input[formcontrolname="interestRatePerPeriod"]'); console.log('  rate before', await rate.inputValue()); await rate.fill('3'); await rate.blur(); await page.waitForTimeout(500); await step('REPAYMENT SCHEDULE'); const then = await schedule(); await full(name[0] + '-schedule');
   console.log('  same schedule still shown:', first === then, '\n ', then);
 });
 await scenario('9 Single loan: empty required data table field', async () => {
-  await open(single, 'Surveyed loan'); await submit(); await full('9-datatable');
+  await open(single, 'Surveyed loan'); await submit(); const id = page.url().match(/loans-accounts\/(\d+)/)?.[1]; console.log('  saved row', id, JSON.stringify((await call('GET', `/datatables/site_visit/${id}?genericResultSet=false`)).data)); const blank = await call('PUT', `/datatables/site_visit/${id}`, { village: null, ...D }); console.log('  null through the API', blank.status, why(blank.data));
 });
 await browser.close();
