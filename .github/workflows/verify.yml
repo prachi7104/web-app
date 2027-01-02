@@ -1,0 +1,61 @@
+name: verify
+on:
+  push:
+    branches: ['verify/web-2256']
+permissions:
+  contents: read
+concurrency: { group: verify-web-2256, cancel-in-progress: true }
+jobs:
+  # HEAD~2 is upstream dev, HEAD~1 the fix, HEAD adds verify/ and this workflow.
+  focused:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with: { fetch-depth: 3 }
+      - uses: actions/setup-node@v6
+        with: { node-version: '26.13.0', cache: npm }
+      - run: npm ci
+      - name: Format and lint of the changed files
+        run: F=$(git diff --name-only HEAD~2 HEAD~1); npx prettier --write $F > /dev/null; git diff --exit-code; npx eslint $F
+      - run: npm run test:typecheck
+        if: always()
+      - name: Tests without the fix (must fail)
+        if: always()
+        run: |
+          git checkout -- . && git checkout HEAD~2 -- src/app/loans/glim-account/create-glim-account/create-glim-account.component.ts
+          if npx jest --config jest.config.ts --ci src/app/loans/glim-account/create-glim-account > red.txt 2>&1; then cat red.txt; exit 1; fi
+          grep -E "●.*›|^Tests:|TS[0-9]+" red.txt | sort -u
+  jest:
+    runs-on: ubuntu-latest
+    strategy: { fail-fast: false, matrix: { shard: [1, 2, 3, 4] } }
+    steps:
+      - uses: actions/checkout@v6
+        with: { fetch-depth: 3 }
+      - uses: actions/setup-node@v6
+        with: { node-version: '26.13.0', cache: npm }
+      - run: npm ci
+      - run: npm run test:ci -- --shard=${{ matrix.shard }}/4
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - run: docker compose -f docker-compose.e2e.yml up -d db fineract
+      - uses: actions/setup-node@v6
+        with: { node-version: '26.13.0', cache: npm }
+      - run: |
+          mkdir -p /tmp/pw && cp verify/*.mjs /tmp/pw
+          (cd /tmp/pw && npm init -y > /dev/null && npm i playwright && npx playwright install --with-deps chromium) > /tmp/pw.log 2>&1 &
+          wait $! || { cat /tmp/pw.log; exit 1; }
+      - run: npm ci && npm run build:prod
+      - run: |
+          for i in $(seq 90); do [ "$(docker inspect -f '{{.State.Health.Status}}' e2e-fineract)" = healthy ] && break; sleep 5; done
+          NET=$(docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{end}}' e2e-fineract)
+          docker run -d --name web --network $NET -p 4200:80 -e E2E_PROXY_TARGET=https://fineract:8443 -e FINERACT_API_URLS= -e FINERACT_API_URL= -e FINERACT_API_PROVIDER=/fineract-provider/api -e FINERACT_API_VERSION=/v1 -e FINERACT_PLATFORM_TENANT_IDENTIFIER=default -e MIFOS_DEFAULT_LANGUAGE=en-US -e MIFOS_SUPPORTED_LANGUAGES=en-US -v $PWD/config/e2e/nginx-e2e.conf.template:/etc/nginx/templates/default.conf.template:ro -v $PWD/dist/web-app/browser:/usr/share/nginx/html nginx:1.31.11-alpine3.24 /bin/sh -c "envsubst '\$E2E_PROXY_TARGET' < /etc/nginx/templates/default.conf.template > /etc/nginx/conf.d/default.conf && envsubst < /usr/share/nginx/html/assets/env.template.js > /usr/share/nginx/html/assets/env.js && nginx -g 'daemon off;'"
+          sleep 4
+      - run: cd /tmp/pw && timeout 600 node live-2256.mjs
+      - if: always()
+        run: docker logs e2e-fineract 2>&1 | grep -E 'NullPointer|ClassCast|IllegalState|Servlet.service' -A4 | cut -c1-300 | head -60
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: shots, path: /tmp/pw/shots }
